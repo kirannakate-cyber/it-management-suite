@@ -1,0 +1,255 @@
+name: Build Windows Installer (setup.exe)
+
+# कधी बिल्ड होईल:
+# - main ब्रँचवर push केल्यावर
+# - v* टॅगसह push केल्यावर (रिलीझ तयार होते)
+# - हाताने (workflow_dispatch)
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  build-installer:
+    name: Setup.exe तयार करा
+    runs-on: windows-latest
+
+    steps:
+      # 1. कोड डाउनलोड करा
+      - name: Repository Checkout करा
+        uses: actions/checkout@v4
+
+      # 2. Python सेट करा
+      - name: Python 3.11 सेट करा
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # 3. Node.js सेट करा
+      - name: Node.js 20 सेट करा
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      # 4. 7-Zip सेट करा
+      - name: 7-Zip इंस्टॉल करा
+        run: choco install 7zip -y --no-progress
+
+      # 5. फ्रंटएंड बिल्ड करा
+      - name: फ्रंटएंड बिल्ड करा (npm run build)
+        working-directory: frontend
+        run: |
+          npm ci --prefer-offline --no-audit --no-fund
+          npm run build
+
+      # 6. Python व्हील्स डाउनलोड करा (ऑफलाइन इंस्टॉलसाठी)
+      - name: Python व्हील्स डाउनलोड करा
+        run: |
+          New-Item -ItemType Directory -Force -Path installer\wheels
+          pip download -r backend\requirements.txt -d installer\wheels --no-deps -q
+          pip download -r agent\requirements.txt -d installer\wheels --no-deps -q
+          Get-ChildItem installer\wheels | Measure-Object | Select-Object -ExpandProperty Count
+
+      # 7. SFX आयकॉन व असेट्स तयार करा
+      - name: असेट्स (आयकॉन, लायसेन्स) तयार करा
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path installer\assets
+          Add-Type -AssemblyName System.Drawing
+          $bitmap = New-Object System.Drawing.Bitmap(256, 256)
+          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+          $graphics.Clear([System.Drawing.Color]::FromArgb(14, 165, 233))
+          $font = New-Object System.Drawing.Font("Segoe UI", 100, [System.Drawing.FontStyle]::Bold)
+          $brush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+          $graphics.DrawString("IT", $font, $brush, 40, 50)
+          $bitmap.Save("$PWD\installer\assets\icon.ico", [System.Drawing.Imaging.ImageFormat]::Icon)
+          $graphics.Dispose(); $bitmap.Dispose()
+
+          # लायसेन्स तयार करा
+          @'
+          IT Management Suite - End User License Agreement
+          Copyright (c) 2024 IT Management Suite Team
+          '@ | Out-File -FilePath "$PWD\installer\assets\LICENSE.txt" -Encoding UTF8
+
+      # 8. SFX कॉन्फिगरेशन तयार करा
+      - name: SFX कॉन्फिगरेशन तयार करा
+        shell: pwsh
+        run: |
+          @'
+          ;!@Install@!UTF-8!
+          Title="IT Management Suite 1.0.0 - Installer"
+          BeginPrompt="IT Management Suite 1.0.0 install kara?"
+          RunProgram="install.cmd"
+          ExtractDialogText="Files extract hot ahet..."
+          ExtractTitle="IT Management Suite"
+          ExtractPathText="Installation directory:"
+          OverwriteMode="2"
+          RequestExecutionLevel="admin"
+          ;!@InstallEnd@!
+          '@ | Out-File -FilePath "$PWD\installer\config.txt" -Encoding UTF8
+
+      # 9. इंस्टॉलेशन स्क्रिप्ट (install.cmd) तयार करा
+      - name: इंस्टॉलेशन स्क्रिप्ट तयार करा
+        shell: cmd
+        run: |
+          (
+          echo @echo off
+          echo chcp 65001 ^>nul
+          echo title IT Management Suite - Installation
+          echo.
+          echo net session ^>nul 2^>^&1
+          echo if %%errorLevel%% neq 0 (
+          echo     echo Admin rights required!
+          echo     pause
+          echo     exit /b 1
+          echo )
+          echo.
+          echo set INSTALL_DIR=%%ProgramFiles%%\IT Management Suite
+          echo set TEMP_DIR=%%~dp0
+          echo.
+          echo echo [1/7] Copying files...
+          echo xcopy /E /I /H /Y "%%TEMP_DIR%%backend" "%%INSTALL_DIR%%\backend\" ^>nul
+          echo xcopy /E /I /H /Y "%%TEMP_DIR%%dist" "%%INSTALL_DIR%%\frontend\" ^>nul
+          echo xcopy /E /I /H /Y "%%TEMP_DIR%%agent" "%%INSTALL_DIR%%\agent\" ^>nul
+          echo xcopy /E /I /H /Y "%%TEMP_DIR%%scripts" "%%INSTALL_DIR%%\scripts\" ^>nul
+          echo xcopy /E /I /H /Y "%%TEMP_DIR%%wheels" "%%INSTALL_DIR%%\wheels\" ^>nul
+          echo.
+          echo echo [2/7] Installing Python dependencies...
+          echo pip install --no-index --find-links=%%INSTALL_DIR%%\wheels -r "%%INSTALL_DIR%%\backend\requirements.txt" -q
+          echo.
+          echo echo [3/7] Checking PostgreSQL...
+          echo if not exist "C:\Program Files\PostgreSQL\15\bin\postgres.exe" (
+          echo     echo PostgreSQL not found. Please install PostgreSQL 15.
+          echo     start https://www.postgresql.org/download/windows/
+          echo     pause
+          echo ^) else (
+          echo     echo PostgreSQL found.
+          echo ^)
+          echo.
+          echo echo [4/7] Checking Redis...
+          echo if not exist "C:\Program Files\Redis\redis-server.exe" (
+          echo     echo Redis not found. Please install Redis for Windows.
+          echo     start https://github.com/tporadowski/redis/releases
+          echo     pause
+          echo ^) else (
+          echo     echo Redis found.
+          echo ^)
+          echo.
+          echo echo [5/7] Creating configuration...
+          echo if not exist "%%INSTALL_DIR%%\.env" copy /Y "%%INSTALL_DIR%%\.env.example" "%%INSTALL_DIR%%\.env" ^>nul
+          echo.
+          echo echo [6/7] Setting up database...
+          echo powershell -ExecutionPolicy Bypass -File "%%INSTALL_DIR%%\scripts\setup-database.ps1"
+          echo.
+          echo echo [7/7] Creating Windows services...
+          echo powershell -ExecutionPolicy Bypass -File "%%INSTALL_DIR%%\scripts\create-services.ps1"
+          echo.
+          echo echo Installation complete!
+          echo echo Frontend: http://localhost:3000
+          echo echo Login: admin / Admin@123
+          echo pause
+          ) > installer\install.cmd
+
+      # 10. 7z आर्काइव्ह तयार करा
+      - name: 7z आर्काइव्ह तयार करा
+        shell: pwsh
+        run: |
+          $stage = "$env:RUNNER_TEMP\ITMS_Package"
+          New-Item -ItemType Directory -Force -Path $stage
+
+          # फाईल्स स्टेजिंगमध्ये कॉपी करा
+          Copy-Item backend "$stage\backend" -Recurse -Force
+          Copy-Item frontend\dist "$stage\dist" -Recurse -Force
+          Copy-Item agent "$stage\agent" -Recurse -Force
+          Copy-Item installer\scripts "$stage\scripts" -Recurse -Force
+          Copy-Item installer\wheels "$stage\wheels" -Recurse -Force
+          Copy-Item installer\assets "$stage\assets" -Recurse -Force
+          Copy-Item installer\install.cmd "$stage\" -Force
+          Copy-Item docker-compose.yml "$stage\" -Force -ErrorAction SilentlyContinue
+          Copy-Item README.md "$stage\" -Force -ErrorAction SilentlyContinue
+          Copy-Item .env.example "$stage\" -Force -ErrorAction SilentlyContinue
+
+          # .gitignore, node_modules, __pycache__ वगळले गेले आहेत (आधीच कॉपी नाहीत झाले)
+
+          # 7z आर्काइव्ह तयार करा
+          & "C:\Program Files\7-Zip\7z.exe" a -t7z `
+            -m0=lzma2 -mx=9 -mfb=64 -md=64m -ms=on `
+            -xr!__pycache__ -xr!node_modules -xr!.git `
+            "$env:RUNNER_TEMP\ITManagementSuite.7z" "$stage\*"
+        env:
+          RUNNER_TEMP: ${{ runner.temp }}
+
+      # 11. SFX setup.exe तयार करा
+      - name: Setup.exe (SFX) तयार करा
+        shell: pwsh
+        run: |
+          # 7z SFX मॉड्यूल मिळवा
+          $sfxUrl = "https://www.7-zip.org/a/7z2408-extra.7z"
+          $tempSfx = "$env:RUNNER_TEMP\7z-extra.7z"
+          Invoke-WebRequest -Uri $sfxUrl -OutFile $tempSfx -UseBasicParsing
+          & "C:\Program Files\7-Zip\7z.exe" x $tempSfx -o"$env:RUNNER_TEMP\7zextra" -y
+
+          # SFX मॉड्यूल निवडा (x64)
+          $sfxModule = Get-ChildItem "$env:RUNNER_TEMP\7zextra" -Filter "7z.sfx" -Recurse | Select-Object -First 1
+          if (-not $sfxModule) {
+              # console SFX वापरा
+              $sfxModule = Get-ChildItem "$env:RUNNER_TEMP\7zextra" -Filter "7zCon.sfx" -Recurse | Select-Object -First 1
+          }
+
+          # SFX EXE तयार करा: sfx + config + archive
+          $output = "ITManagementSuite-Setup.exe"
+          cmd /c copy /b "$($sfxModule.FullName)" + "installer\config.txt" + "$env:RUNNER_TEMP\ITManagementSuite.7z" $output
+
+          # सत्यापित करा
+          if (Test-Path $output) {
+              $size = [math]::Round((Get-Item $output).Length / 1MB, 2)
+              Write-Host "Setup.exe तयार! आकार: $size MB"
+              $hash = Get-FileHash -Algorithm SHA256 -Path $output
+              "$($hash.Hash)" | Out-File -FilePath "setup.exe.sha256" -Encoding ASCII
+              Write-Host "SHA256: $($hash.Hash)"
+          } else {
+              Write-Error "Setup.exe तयार करण्यात अयशस्वी!"
+              exit 1
+          }
+        env:
+          RUNNER_TEMP: ${{ runner.temp }}
+
+      # 12. आर्टिफॅक्ट अपलोड करा (हंटेड सेव्ह आर्टिफॅक्टमध्ये)
+      - name: आर्टिफॅक्ट अपलोड करा (Setup.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ITManagementSuite-Setup
+          path: |
+            ITManagementSuite-Setup.exe
+            setup.exe.sha256
+          retention-days: 90
+          compression-level: 0  # आधीच कंप्रेस केलेले
+
+      # 13. GitHub Release तयार करा (फक्त टॅगसह push केल्यावर)
+      - name: GitHub Release तयार करा
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ITManagementSuite-Setup.exe
+            setup.exe.sha256
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # 14. बिल्ड समारोप
+      - name: बिल्ड समारोप
+        shell: pwsh
+        run: |
+          Write-Host "============================================" -ForegroundColor Green
+          Write-Host "Setup.exe तयार झाला!" -ForegroundColor Green
+          Write-Host "============================================" -ForegroundColor Green
+          Write-Host "डाउनलोड करा: Actions टॅब > या रनमधून > ITManagementSuite-Setup"
+          if (Test-Path setup.exe.sha256) {
+              Write-Host "SHA256: $(Get-Content setup.exe.sha256)"
+          }

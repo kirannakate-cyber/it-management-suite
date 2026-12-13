@@ -1,0 +1,12 @@
+# IT Management Suite Agent Requirements
+requests==2.31.0
+psutil==5.9.7
+wmi==1.5.1
+pywin32==306
+comtypes==1.2.0
+pywinrm==0.4.3
+paramiko==3.4.0
+websocket-client==1.6.4
+pydantic==2.5.3
+python-dotenv==1.0.0
+structlog==24.1.0

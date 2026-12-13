@@ -1,0 +1,74 @@
+# Core
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+gunicorn==21.2.0
+
+# Database
+sqlalchemy==2.0.25
+alembic==1.13.1
+asyncpg==0.29.0
+psycopg2-binary==2.9.9
+redis==5.0.1
+
+# ORM & Validation
+pydantic==2.5.3
+pydantic-settings==2.1.0
+pydantic-extra-types==2.4.0
+
+# Authentication
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+python-multipart==0.0.6
+
+# Background Tasks
+celery==5.3.6
+flower==2.0.1
+
+# Monitoring & System
+psutil==5.9.7
+wmi==1.5.1
+pywinrm==0.4.3
+paramiko==3.4.0
+
+# Network
+scapy==2.5.0
+python-nmap==0.7.1
+netaddr==0.10.0
+pysnmp==7.1.16
+
+# Windows Management
+pywinauto==0.6.8
+comtypes==1.2.0
+winshell==0.6
+pywin32==306
+
+# Data Processing
+pandas==2.1.4
+openpyxl==3.1.2
+xlrd==2.0.1
+
+# Scheduling
+apscheduler==3.10.4
+
+# Email & Notifications
+aiohttp==3.9.1
+httpx==0.26.0
+python-telegram-bot==21.0.1
+msal==1.26.0
+
+# Utilities
+python-dotenv==1.0.0
+pyyaml==6.0.1
+structlog==24.1.0
+tenacity==8.2.3
+orjson==3.9.10
+
+# Testing
+pytest==7.4.4
+pytest-asyncio==0.23.3
+pytest-cov==4.1.0
+httpx==0.26.0
+
+# Type Checking
+mypy==1.7.1
+types-requests==2.31.0.20231115
